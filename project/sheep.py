@@ -4,7 +4,7 @@ from framework.camera import Flycamera
 from framework.window import *
 from framework.renderer import *
 from framework.light import *
-from framework.shapes import Cube, UVSphere, Quad
+from framework.shapes import Cube, UVSphere, Quad, Cylinder
 from framework.objects import MeshObject, InstancedMeshObject
 from framework.materials import Material
 
@@ -12,114 +12,119 @@ from pyglm import glm
 import numpy as np
 import random
 
-class Sheep:
-    def __init__(self, renderer, height_func, color=glm.vec4(1.0, 1.0, 1.0, 1.0), obstacles=None, flock=None):
-        self.frames = 0
-        self.walker_position = glm.vec3(0.0)
-        self.walker_direction = glm.vec3(1.0, 0.0, 0.0)
-        self.change_direction_probability = 0.35
-        self.walk_speed = 2.0
-        self.height_func = height_func
-        self.color = color
-        self.obstacles = obstacles if obstacles is not None else []
-        self.obstacle_avoid_radius = 6.0
-        self.obstacle_avoid_strength = 4.0
-        self.flock = flock if flock is not None else []
-        self.neighbor_radius = 10.0
-        self.separation_radius = 4.0
-        self.cohesion_weight = 0.8
-        self.alignment_weight = 0.85
-        self.separation_weight = 1.8
+import numpy as np
+from OpenGL.GL import *
 
-        # Body - To Do - Cube for now
-        self.body_scale = glm.vec3(1.5, 1.5, 1.5)
-        body_shape = UVSphere(color=self.color)
-        body_mat   = Material()
-        self.body  = MeshObject(body_shape, body_mat)
-        renderer.addObject(self.body)
+class ProceduralSheep:
+    def __init__(self, renderer, position=glm.vec3(0,0,0), scale = 1.0):
+        self.renderer = renderer
+        self.root = (glm.translate(position)   * glm.scale(glm.vec3(scale))
+        )
 
-    def _avoid_obstacles(self):
-        steer = glm.vec3(0.0)
-        for o in self.obstacles:
-            offset = self.walker_position - o
-            offset.y = 0.0
-            dist = glm.length(offset)
-            if dist < 0.0001 or dist > self.obstacle_avoid_radius:
-                continue
-            strength = 1.0 - (dist / self.obstacle_avoid_radius)
-            steer += glm.normalize(offset) * strength
-        return steer
-    
-    def _flock(self):
-        if not self.flock:
-            return glm.vec3(0.0)
+        # Materials
+        self.wool_mat = Material()
+        self.head_mat = Material()
+        self.skin_mat = Material()
+        self.eye_white = Material()
+        self.eye_black = Material()
 
-        center = glm.vec3(0.0)
-        avg_dir = glm.vec3(0.0)
-        separation = glm.vec3(0.0)
-        neighbors = 0
+        self.build_body()
+        self.build_head()
+        self.build_legs()
+        self.build_eyes()
+        self.build_ears()
+        # ------------------ BODY ------------------
+    def build_body(self):
+        body_shape = UVSphere(1.0, color=glm.vec4(1.0))
+        self.body_transform = self.root * glm.scale(glm.vec3(1.0, 0.9, 0.9))
+        body = MeshObject(body_shape, self.wool_mat)
+        body.transform = self.body_transform
+        self.renderer.addObject(body)
 
-        for other in self.flock:
-            if other is self:
-                continue
-            offset = other.walker_position - self.walker_position
-            offset.y = 0.0
-            dist = glm.length(offset)
-            if dist < 0.0001 or dist > self.neighbor_radius:
-                continue
-            center += other.walker_position
-            avg_dir += other.walker_direction
-            neighbors += 1
+    # ------------------ HEAD ------------------
+    def build_head(self):
+        head_shape = UVSphere(0.6, color=glm.vec4(0.5, 0.5, 0.5, 1.0))
+        self.head_transform = self.body_transform * glm.translate(glm.vec3(1.2,0.2,0.0))
+        head = MeshObject(head_shape, self.head_mat)
+        head.transform = self.head_transform
+        self.renderer.addObject(head)
 
-            if dist < self.separation_radius:
-                separation -= glm.normalize(offset) * (1.0 - (dist / self.separation_radius))
+    # ------------------ LEGS ------------------
+    def build_legs(self):
+        leg_shape = Cylinder(radius=0.1, height=1.0, color=glm.vec4(0.3, 0.3, 0.3, 1.0))
+        leg_offsets = [
+            glm.vec3(0.5, -0.7, 0.4),   # front-right
+            glm.vec3(-0.5, -0.7, 0.4),  # front-left
+            glm.vec3(0.5, -0.7, -0.4),  # back-right
+            glm.vec3(-0.5, -0.7, -0.4)  # back-left
+            ]
+        for offset in leg_offsets:
+            leg = MeshObject(leg_shape, self.skin_mat)
+            leg.transform = self.body_transform * glm.translate(offset)
+            self.renderer.addObject(leg)
 
-        if neighbors == 0:
-            return glm.vec3(0.0)
+# ------------------ EYES ------------------
+    def build_eyes(self):
+        eyeball = UVSphere(0.12, color=glm.vec4(1.0, 1.0, 1.0, 1.0))
+        pupil = UVSphere(0.1, color=glm.vec4(0.0, 0.0, 0.0, 1.0))
+        for side in [-1, 1]:
+            eye_base = self.head_transform * glm.translate(glm.vec3(0.45, 0.15, 0.2*side))  # move forward and up
+            white_eye = MeshObject(eyeball, self.eye_white)
+            white_eye.transform = eye_base
+            black_pupil = MeshObject(pupil, self.eye_black)
+            black_pupil.transform = eye_base * glm.translate(glm.vec3(0.05, 0.0, 0.0))
+            self.renderer.addObject(white_eye)
+            self.renderer.addObject(black_pupil)
 
-        center /= neighbors
-        cohesion = center - self.walker_position
-        cohesion.y = 0.0
-        if glm.length(cohesion) > 0.0001:
-            cohesion = glm.normalize(cohesion)
+    # ------------------ EARS ------------------
+    def build_ears(self):
+        ear_shape = Cone(radius=0.2, height=0.25, segments=4, color=glm.vec4(0.5, 0.5, 0.5, 1.0))
+        for side in [-1,1]:
+            ear_transform = (
+                self.head_transform
+                * glm.translate(glm.vec3(0.0,0.35,0.55*side))
+                * glm.rotate(glm.radians(90), glm.vec3(0,0,1))
+                * glm.scale(glm.vec3(1.0,0.5,1.0))
+            )
+            ear = MeshObject(ear_shape, self.head_mat)
+            ear.transform = ear_transform
+            self.renderer.addObject(ear)
+    #-------------------------------------------------
+def main():
+    width, height = 600, 600
 
-        if glm.length(avg_dir) > 0.0001:
-            avg_dir = glm.normalize(avg_dir)
+    # always create the window first because it initializes OpenGL
+    # otherwise you might get some buffer errors
+    glwindow = OpenGLWindow(width, height)
 
-        steer = (cohesion * self.cohesion_weight) + (avg_dir * self.alignment_weight) + (separation * self.separation_weight)
-        return steer
+    # creates a camera that will be operated via mouse/keyboard (depending on the camera type)
+    camera = Flycamera(width, height, 70.0, 0.1, 100.0)
+    camera.draw_camera = False
+    # raise the camera to be over the floor
+    camera.position += glm.vec3(0.0, 6.0, 7.0)
+    camera.updateView()
 
-    def move_walker(self, delta_time):
-        # compute the probability of the character changing directions this frame,
-        # given its probability per second, and the time between now and the previous frame
-        p_change_direction = 1.0 - glm.pow(glm.clamp(1.0 - self.change_direction_probability, 0.0, 1.0), delta_time)
+    # the renderer takes care of rendering the meshes everyframe
+    # it calls internally the draw() method for every appended shape
+    glrenderer = GLRenderer(glwindow, camera)
 
-        if random.random() < p_change_direction:
-            axis = glm.vec3(0.0, 1.0, 0.0)
-            rot = glm.rotate(glm.mat4(1.0), glm.radians(30), axis)
-            self.walker_direction = glm.vec3(rot * glm.vec4(self.walker_direction, 1.0))
+    # add light sources to the scene for shading purposes
+    glrenderer.addLight(PointLight(glm.vec4(10.0, 10.0, 0.0, 1.0), glm.vec4(0.5, 0.5, 0.5, 1.0)))
+    glrenderer.addLight(PointLight(glm.vec4(0.0, 10.0, 10.0, 1.0), glm.vec4(0.5, 0.5, 0.5, 1.0)))
 
-            #self.walker_direction = glm.vec3(0.0, 0.0, 0.0)
+    sheep = ProceduralSheep(glrenderer, position=glm.vec3(0, 0, 0),scale = 1.0)
+    glrenderer.addObject(sheep)
 
-        avoid = self._avoid_obstacles()
-        flock = self._flock()
-        combined = (avoid * self.obstacle_avoid_strength) + flock
+    # RENDER LOOP: called every frame, here you can animate your objects
+    while not glfw.window_should_close(glwindow.window):
+        glrenderer.render()
 
-        if glm.length(combined) > 0.0001:
-            desired = self.walker_direction + combined
-            if glm.length(desired) > 0.0001:
-                self.walker_direction = glm.normalize(desired)
+    # end of render loop, deletes all necessary instances and finishes
+    glrenderer.delete()
+    glwindow.delete()
 
-        # update the character's position. We multiply by delta time to make sure it moves "walk_speed" units forward per second, regardless of framerate.
-        self.walker_position += self.walker_direction * self.walk_speed * delta_time
-        self.walker_position.y = self.height_func(self.walker_position.x, self.walker_position.z)
-        #print("walked by: " + str(self.walk_speed * delta_time))
-        self.update_walker_geometry()
-
-    def update_walker_geometry(self):
-        self.body.transform = glm.translate(self.walker_position + glm.vec3(0.0, self.body_scale.y * 0.5, 0.0)) * glm.scale(self.body_scale)
+    return 0
 
 
-    def animate(self, delta_time):
-        self.frames += 1
-        self.move_walker(delta_time)
+if __name__ == "__main__":
+    main()
